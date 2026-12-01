@@ -4,13 +4,21 @@ import logging
 from typing import Any
 from collections.abc import Mapping
 
+import aiohttp
 import voluptuous as vol
 
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.config_entry_oauth2_flow import AbstractOAuth2FlowHandler
 
 from .const import DOMAIN
-from .api import RemehaHomeAuthFailed, RemehaHomeLoginError
+from .api import (
+    RemehaHomeAuthFailed,
+    RemehaHomeLoginError,
+    RemehaHomeOAuth2Implementation,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,8 +51,11 @@ class RemehaHomeLoginFlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
     async def async_step_user(self, user_input=None):
         """Handle a flow start."""
         await self.async_set_unique_id(DOMAIN)
-        # The OAuth2 implementation is registered once in __init__.py's async_setup.
-        # We do not re-register it here to avoid duplicate registrations on reauth.
+        # Home Assistant does not run async_setup before a config flow, so on a
+        # fresh install (no config entry, no YAML key) the implementation has not
+        # been registered yet. Register it here if needed; this is a no-op when
+        # async_setup already did it, so reauth does not register it twice.
+        await async_ensure_implementation(self.hass)
         return await super().async_step_user(user_input)
 
     async def async_step_auth(self, user_input=None) -> dict[str, Any]:
@@ -88,3 +99,19 @@ class RemehaHomeLoginFlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
             return self.async_abort(reason="reauth_successful")
 
         return self.async_create_entry(title=self.external_data["email"], data=data)
+
+
+async def async_ensure_implementation(hass: HomeAssistant) -> None:
+    """Register the Remeha Home OAuth2 implementation if it is not registered yet."""
+    implementations = await config_entry_oauth2_flow.async_get_implementations(
+        hass, DOMAIN
+    )
+    if DOMAIN in implementations:
+        return
+
+    cookie_jar = aiohttp.CookieJar(quote_cookie=False)
+    session = async_create_clientsession(hass, cookie_jar=cookie_jar)
+    RemehaHomeLoginFlowHandler.async_register_implementation(
+        hass,
+        RemehaHomeOAuth2Implementation(session),
+    )
