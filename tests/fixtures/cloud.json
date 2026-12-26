@@ -1,0 +1,373 @@
+{
+  "dashboard": {
+    "appliances": [
+      {
+        "applianceId": "00000000-0000-4000-8000-000000000001",
+        "applianceOnline": true,
+        "applianceConnectionStatus": "Connected",
+        "applianceType": "HeatPump",
+        "pairingStatus": "Paired",
+        "houseName": "Home",
+        "errorStatus": "Running",
+        "activeThermalMode": "HeatingCH",
+        "operatingMode": "AutomaticCoolingHeating",
+        "outdoorTemperatureInformation": {
+          "outdoorTemperatureSource": "Wired",
+          "internetOutdoorTemperature": null,
+          "applianceOutdoorTemperature": 8.0,
+          "utilizeOutdoorTemperature": null,
+          "internetOutdoorTemperatureExpected": false,
+          "isDayTime": false,
+          "weatherCode": "Sunny",
+          "cloudOutdoorTemperature": 8.0,
+          "cloudOutdoorTemperatureStatus": "Ok"
+        },
+        "currentTimestamp": null,
+        "holidaySchedule": {
+          "startTime": "0001-01-01T00:00:01Z",
+          "endTime": "0001-01-01T00:00:01Z",
+          "active": false
+        },
+        "autoFillingMode": "NotAvailable",
+        "autoFilling": {
+          "mode": "NotAvailable",
+          "status": "NotAvailable"
+        },
+        "waterPressure": 2.5,
+        "waterPressureOK": true,
+        "capabilityEnergyConsumption": true,
+        "capabilityCooling": true,
+        "capabilityPreHeat": true,
+        "capabilityMultiSchedule": true,
+        "capabilityPowerSettings": false,
+        "capabilityOutdoorTemperature": true,
+        "capabilityUtilizeOutdoorTemperature": false,
+        "capabilityInternetOutdoorTemperatureExpected": false,
+        "capabilityDhwOptimization": false,
+        "hasOverwrittenActivityNames": true,
+        "gasCalorificValue": 11.2424,
+        "isActive": true,
+        "timeZone": "Europe/Amsterdam",
+        "seasonalMode": "Winter",
+        "hotWaterZones": [
+          {
+            "hotWaterZoneId": "00000000-0000-4000-8000-000000000002",
+            "applianceId": "00000000-0000-4000-8000-000000000001",
+            "name": "Hot Water",
+            "zoneType": "DHW",
+            "dhwZoneMode": "ContinuousComfort",
+            "dhwStatus": "Idle",
+            "dhwType": "Tank",
+            "nextSwitchActivity": "Reduced",
+            "capabilityBoostMode": true,
+            "dhwTemperature": 51.0,
+            "targetSetpoint": 50.0,
+            "reducedSetpoint": 10.0,
+            "comfortSetPoint": 50.0,
+            "setPointMin": 40.0,
+            "setPointMax": 65.0,
+            "setPointRanges": {
+              "comfortSetpointMin": 40.0,
+              "comfortSetpointMax": 65.0,
+              "reducedSetpointMin": 10.0,
+              "reducedSetpointMax": 60.0
+            },
+            "boostDuration": "00:30",
+            "boostModeEndTime": "0001-01-01T00:00:00Z",
+            "nextSwitchTime": "2026-12-26T22:00:00Z",
+            "activeDwhTimeProgramNumber": 1,
+            "optimizationEnabled": false,
+            "antiLegionellaEnabled": false
+          }
+        ],
+        "climateZones": [
+          {
+            "climateZoneId": "00000000-0000-4000-8000-000000000003",
+            "applianceId": "00000000-0000-4000-8000-000000000001",
+            "name": "Living",
+            "zoneIcon": 3,
+            "zoneType": "CH",
+            "activeComfortDemand": "ProducingHeat",
+            "zoneMode": "Manual",
+            "controlStrategy": "Automatic",
+            "firePlaceModeActive": false,
+            "capabilityFirePlaceMode": true,
+            "roomTemperature": 19.5,
+            "setPoint": 21.0,
+            "nextSetpoint": 16.0,
+            "nextSwitchTime": "2026-12-26T22:00:00Z",
+            "setPointMin": 5.0,
+            "setPointMax": 30.0,
+            "currentScheduleSetPoint": 20.0,
+            "activeHeatingClimateTimeProgramNumber": 1,
+            "capabilityCooling": true,
+            "capabilityTemporaryOverrideEndTime": true,
+            "preHeat": {
+              "enabled": false,
+              "active": false
+            },
+            "temporaryOverride": {
+              "endTime": "0001-01-01T00:00:00Z"
+            }
+          },
+          {
+            "climateZoneId": "00000000-0000-4000-8000-000000000004",
+            "applianceId": "00000000-0000-4000-8000-000000000001",
+            "name": "Upstairs",
+            "zoneIcon": 2,
+            "zoneType": "CH",
+            "activeComfortDemand": "Idle",
+            "zoneMode": "FrostProtection",
+            "controlStrategy": "Automatic",
+            "firePlaceModeActive": false,
+            "capabilityFirePlaceMode": true,
+            "roomTemperature": 22.0,
+            "setPoint": 6.0,
+            "nextSetpoint": 16.0,
+            "nextSwitchTime": "2026-12-26T22:00:00Z",
+            "setPointMin": 5.0,
+            "setPointMax": 30.0,
+            "currentScheduleSetPoint": 20.0,
+            "activeHeatingClimateTimeProgramNumber": 1,
+            "capabilityCooling": true,
+            "capabilityTemporaryOverrideEndTime": true,
+            "preHeat": {
+              "enabled": false,
+              "active": false
+            },
+            "temporaryOverride": {
+              "endTime": "0001-01-01T00:00:00Z"
+            }
+          }
+        ],
+        "solarThermals": []
+      }
+    ]
+  },
+  "technical_details": {
+    "applianceName": "EHC-04",
+    "internetConnectedGateways": [
+      {
+        "deviceTypeName": "RU2",
+        "name": "RU2",
+        "serialNumber": "X1",
+        "softwareVersion": "2.28.6",
+        "hardwareVersion": "6",
+        "controlledZoneName": null
+      }
+    ],
+    "peripherals": []
+  },
+  "zone_settings": {
+    "00000000-0000-4000-8000-000000000003": {
+      "heatingCurve": {
+        "slope": 0.7,
+        "minimumSlope": 0.0,
+        "maximumSlope": 4.0,
+        "incrementSlope": 0.1,
+        "baseSetpoint": 15.0,
+        "minimumBaseSetpoint": 15.0,
+        "maximumBaseSetpoint": 75.0,
+        "incrementBaseSetpoint": 0.5,
+        "maxFlowTemperature": 75.0
+      },
+      "activities": [
+        {
+          "activityNumber": 1,
+          "type": "Heating",
+          "name": "Preset 1",
+          "temperature": 16.0,
+          "setPointMin": 5.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 2,
+          "type": "Heating",
+          "name": "Preset 2",
+          "temperature": 20.0,
+          "setPointMin": 5.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 3,
+          "type": "Heating",
+          "name": "Preset 3",
+          "temperature": 6.0,
+          "setPointMin": 5.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 4,
+          "type": "Heating",
+          "name": "Preset 4",
+          "temperature": 21.0,
+          "setPointMin": 5.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 5,
+          "type": "Heating",
+          "name": "Preset 5",
+          "temperature": 22.0,
+          "setPointMin": 5.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 1,
+          "type": "Cooling",
+          "name": "Preset 1",
+          "temperature": 30.0,
+          "setPointMin": 20.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 2,
+          "type": "Cooling",
+          "name": "Preset 2",
+          "temperature": 25.0,
+          "setPointMin": 20.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 3,
+          "type": "Cooling",
+          "name": "Preset 3",
+          "temperature": 25.0,
+          "setPointMin": 20.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 4,
+          "type": "Cooling",
+          "name": "Preset 4",
+          "temperature": 25.0,
+          "setPointMin": 20.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 5,
+          "type": "Cooling",
+          "name": "Preset 5",
+          "temperature": 25.0,
+          "setPointMin": 20.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        }
+      ]
+    },
+    "00000000-0000-4000-8000-000000000004": {
+      "heatingCurve": {
+        "slope": 1.0,
+        "minimumSlope": 0.0,
+        "maximumSlope": 4.0,
+        "incrementSlope": 0.1,
+        "baseSetpoint": 15.0,
+        "minimumBaseSetpoint": 15.0,
+        "maximumBaseSetpoint": 90.0,
+        "incrementBaseSetpoint": 0.5,
+        "maxFlowTemperature": 95.0
+      },
+      "activities": [
+        {
+          "activityNumber": 1,
+          "type": "Heating",
+          "name": "Preset 1",
+          "temperature": 16.0,
+          "setPointMin": 5.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 2,
+          "type": "Heating",
+          "name": "Preset 2",
+          "temperature": 20.0,
+          "setPointMin": 5.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 3,
+          "type": "Heating",
+          "name": "Preset 3",
+          "temperature": 6.0,
+          "setPointMin": 5.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 4,
+          "type": "Heating",
+          "name": "Preset 4",
+          "temperature": 21.0,
+          "setPointMin": 5.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 5,
+          "type": "Heating",
+          "name": "Preset 5",
+          "temperature": 22.0,
+          "setPointMin": 5.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 1,
+          "type": "Cooling",
+          "name": "Preset 1",
+          "temperature": 30.0,
+          "setPointMin": 20.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 2,
+          "type": "Cooling",
+          "name": "Preset 2",
+          "temperature": 25.0,
+          "setPointMin": 20.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 3,
+          "type": "Cooling",
+          "name": "Preset 3",
+          "temperature": 25.0,
+          "setPointMin": 20.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 4,
+          "type": "Cooling",
+          "name": "Preset 4",
+          "temperature": 25.0,
+          "setPointMin": 20.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        },
+        {
+          "activityNumber": 5,
+          "type": "Cooling",
+          "name": "Preset 5",
+          "temperature": 25.0,
+          "setPointMin": 20.0,
+          "setPointMax": 30.0,
+          "increment": 0.5
+        }
+      ]
+    }
+  }
+}
