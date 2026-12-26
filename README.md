@@ -25,7 +25,7 @@ Energy values are whole kWh, reset at local midnight, and stay unknown until the
 
 ### Climate zone
 
-- Climate entity. HVAC modes: heat, cool and off (off puts only this zone in frost protection). Presets: manual, schedule1, schedule2 and schedule3. HVAC action (heating, cooling, idle) comes from the zone's comfort demand.
+- Climate entity. HVAC modes: heat, cool and off (off puts only this zone in frost protection). Presets: manual, schedule1, schedule2 and schedule3. HVAC action (heating, cooling, idle, off) comes from the zone's comfort demand. Setting a temperature puts the zone in manual mode; on a zone that is off it is refused unless `hvac_mode` is sent with it.
 - Heating program select (program 1, 2 or 3). Selecting one also puts the zone in schedule mode.
 - Pre-heat switch, fireplace mode switch (if supported).
 - Heating curve slope and base setpoint numbers, within the limits the API reports.
@@ -37,6 +37,7 @@ Energy values are whole kWh, reset at local midnight, and stay unknown until the
 ### Hot water zone
 
 - Water heater entity with the modes Scheduled, Comfort, Eco (anti-frost) and Boost, and target temperatures for Comfort and Eco. Boost can only be started from Scheduled; while it runs, the remaining time is an attribute.
+- Comfort temperature and eco temperature numbers, which change either setpoint in any mode.
 - Sensors: water temperature, boost duration, boost end time, next switch time and activity, status (disabled by default).
 - Binary sensors: anti-legionella, heating status and DHW optimisation (both disabled by default).
 
@@ -44,7 +45,7 @@ Energy values are whole kWh, reset at local midnight, and stay unknown until the
 
 - `remeha_home.get_schedule` and `remeha_home.set_schedule` (climate entities) read or replace a time program: `program_type` heating (programs 1-3) or cooling (program 1). Switch points are `{day, time, activity}`. Call `get_schedule` first and edit its output, because the day numbering (0-6) is the API's own.
 - `remeha_home.get_hot_water_schedule` and `remeha_home.set_hot_water_schedule` (water heater) do the same for the hot water program, with switch points `{day, time, comfortActive}`.
-- `remeha_home.set_temporary_override` (climate entities, `temperature`, `duration`) holds another temperature for 1 minute to 7 days. The appliance returns the zone to its schedule at the end time by itself, also when Home Assistant is down. The zone must be on a schedule preset, and the call is refused while the appliance is Off, because a zone command would switch the whole system on. Running it again replaces the override; choosing another mode or preset ends it early. Changing the target temperature on the thermostat card still overrides only until the next switch point, as before.
+- `remeha_home.set_temporary_override` (climate entities, `temperature`, `duration`) holds another temperature for 1 minute to 7 days. The appliance returns the zone to its schedule at the end time by itself, also when Home Assistant is down. The zone must be on a schedule preset, and the call is refused while the appliance is Off, because a zone command would switch the whole system on. Running it again replaces the override; choosing another mode or preset ends it early. Changing the target temperature on the thermostat card puts the zone in manual mode instead, which has no end time.
 
   ```yaml
   action: remeha_home.set_temporary_override
@@ -75,7 +76,8 @@ Besides polling every 60 seconds, the integration keeps a SignalR connection to 
 
 ## Things to know
 
-- Any zone mode command (a schedule preset, a program, frost protection) makes the cloud switch an appliance that is Off back on. The climate presets and the program select therefore refuse to act while the appliance is Off; turn it on first. Restoring modes after a holiday does switch an Off appliance on for a few seconds and then back Off.
+- If the cloud doesn't answer a poll, entities keep their last values for up to 3 minutes before they become unavailable. The diagnostics download shows `failed_polls` and `last_poll_error`.
+- Any zone mode command (a schedule preset, a program, frost protection) makes the cloud switch an appliance that is Off back on. The climate presets and the program select therefore refuse to act while the appliance is Off; turn it on first. Turning a zone off does nothing then, because it is off already. Restoring modes after a holiday does switch an Off appliance on for a few seconds and then back Off.
 - Holidays always cover whole local days, and a holiday that includes today starts at once.
 - The cloud API doesn't provide flow or return temperatures, live power, compressor state or installer parameters.
 
@@ -83,12 +85,12 @@ Besides polling every 60 seconds, the integration keeps a SignalR connection to 
 
 ### HACS
 
-1. In HACS, add `https://github.com/petarlaf/remeha_home_baxi_hvac` as a custom repository of type Integration.
+1. In HACS, add `https://github.com/lowtide-lab/remeha_home_baxi_hvac` as a custom repository of type Integration.
 2. Install "Remeha Home" and restart Home Assistant.
 
 ### Manual
 
-1. Download `remeha_home.zip` from the [latest release](https://github.com/petarlaf/remeha_home_baxi_hvac/releases/latest).
+1. Download `remeha_home.zip` from the [latest release](https://github.com/lowtide-lab/remeha_home_baxi_hvac/releases/latest).
 2. Extract it into `custom_components/remeha_home` in your Home Assistant configuration directory.
 3. Restart Home Assistant.
 
@@ -107,7 +109,7 @@ Open Settings > Devices & services > Remeha Home and choose Download diagnostics
 ## Limitations
 
 - The BDR Thermea cloud API is not publicly documented. Payloads were worked out from the app and tested live on one system.
-- There are no automated tests in this repository.
+- The automated tests use a simulated cloud, so they don't notice changes to the real API.
 
 ## Acknowledgements
 
