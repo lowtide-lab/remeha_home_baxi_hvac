@@ -5,7 +5,7 @@ from __future__ import annotations
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers import config_entry_oauth2_flow, config_validation as cv
 
 from .api import RemehaHomeAPI
 from .config_flow import async_ensure_implementation
@@ -14,6 +14,8 @@ from .coordinator import RemehaHomeUpdateCoordinator
 from .energy_history_service import async_register_energy_history_service
 from .holiday import async_get_manager as async_get_holiday_manager
 from .signalr import RemehaHomeSignalR
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,

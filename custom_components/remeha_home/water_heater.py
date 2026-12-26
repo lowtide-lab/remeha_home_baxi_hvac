@@ -19,6 +19,7 @@ from homeassistant.components.water_heater import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -32,6 +33,10 @@ from .api import RemehaHomeAPI
 _LOGGER = logging.getLogger(__name__)
 
 SENTINEL_TIMESTAMP_YEARS = {1}
+
+# See the same constant in climate.py: Home Assistant 2026.11 renamed these
+# members and stops reading the old names in 2027.11.
+NATIVE_TEMPERATURE_MEMBERS = hasattr(WaterHeaterEntity, "native_temperature_unit")
 
 
 async def async_setup_entry(
@@ -70,7 +75,10 @@ class RemehaHomeWaterHeater(CoordinatorEntity, WaterHeaterEntity):
         WaterHeaterEntityFeature.TARGET_TEMPERATURE
         | WaterHeaterEntityFeature.OPERATION_MODE
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    if NATIVE_TEMPERATURE_MEMBERS:
+        _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    else:
+        _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_has_entity_name = True
     _attr_name = None
 
@@ -101,15 +109,13 @@ class RemehaHomeWaterHeater(CoordinatorEntity, WaterHeaterEntity):
         """Return device information for the water heater."""
         return self.coordinator.get_device_info(self.hot_water_zone_id)
 
-    @property
-    def current_temperature(self) -> float | None:
+    def _water_temperature(self) -> float | None:
         """Return the current water temperature."""
         if self._data is None:
             return None
         return self._data.get("dhwTemperature")
 
-    @property
-    def target_temperature(self) -> float | None:
+    def _setpoint(self) -> float | None:
         """Return the current target setpoint temperature depending on the active mode.
 
         - Scheduled: use "targetSetpoint"
@@ -127,13 +133,20 @@ class RemehaHomeWaterHeater(CoordinatorEntity, WaterHeaterEntity):
             return self._data.get("comfortSetPoint")
         return None
 
+    if NATIVE_TEMPERATURE_MEMBERS:
+        native_current_temperature = property(_water_temperature)
+        native_target_temperature = property(_setpoint)
+    else:
+        current_temperature = property(_water_temperature)
+        target_temperature = property(_setpoint)
+
     @property
     def min_temp(self) -> float | None:
         """Return the minimum temperature allowed for the water heater."""
         current_mode = self.current_operation
         if self._data is None:
             return None
-        set_point_ranges = self._data.get("setPointRanges", {})
+        set_point_ranges = self._data.get("setPointRanges") or {}
         if current_mode == "Eco":
             return set_point_ranges.get("reducedSetpointMin", self._data.get("setPointMin"))
         elif current_mode == "Comfort":
@@ -146,7 +159,7 @@ class RemehaHomeWaterHeater(CoordinatorEntity, WaterHeaterEntity):
         current_mode = self.current_operation
         if self._data is None:
             return None
-        set_point_ranges = self._data.get("setPointRanges", {})
+        set_point_ranges = self._data.get("setPointRanges") or {}
         if current_mode == "Eco":
             return set_point_ranges.get("reducedSetpointMax", self._data.get("setPointMax"))
         elif current_mode == "Comfort":
@@ -158,7 +171,7 @@ class RemehaHomeWaterHeater(CoordinatorEntity, WaterHeaterEntity):
         """Return the current operation mode (Scheduled, Comfort, Eco, or Boost)."""
         if self._data is None:
             return "Unknown"
-        raw_mode = self._data.get("dhwZoneMode", "Unknown")
+        raw_mode = self._data.get("dhwZoneMode") or "Unknown"
         mode_mapping = {
             "continuouscomfort": "Comfort",
             "off": "Eco",
@@ -217,8 +230,10 @@ class RemehaHomeWaterHeater(CoordinatorEntity, WaterHeaterEntity):
         elif current_mode == "Eco":
             await self.api.async_set_hot_water_reduced_setpoint(self.hot_water_zone_id, temperature)
         else:
-            _LOGGER.warning("Temperature cannot be set when in mode: %s", current_mode)
-            return
+            raise ServiceValidationError(
+                f"The hot water temperature can't be set in {current_mode} mode. "
+                "Use the Comfort Temperature or Eco Temperature number instead."
+            )
 
         await self.coordinator.async_request_refresh()
 
@@ -229,11 +244,10 @@ class RemehaHomeWaterHeater(CoordinatorEntity, WaterHeaterEntity):
         if op_mode == "boost":
             current_mode = self.current_operation
             if current_mode != "Scheduled":
-                _LOGGER.warning(
-                    "Boost mode can only be activated when in Scheduled mode. Current mode: %s",
-                    current_mode,
+                raise ServiceValidationError(
+                    "Boost can only be started from Scheduled mode; the current "
+                    f"mode is {current_mode}"
                 )
-                return
             await self.api.async_set_hot_water_boost(self.hot_water_zone_id)
         elif op_mode == "scheduled":
             await self.api.async_set_hot_water_schedule(self.hot_water_zone_id)
@@ -242,7 +256,6 @@ class RemehaHomeWaterHeater(CoordinatorEntity, WaterHeaterEntity):
         elif op_mode == "eco":
             await self.api.async_set_hot_water_eco(self.hot_water_zone_id)
         else:
-            _LOGGER.error("Unknown hot water mode: %s", operation_mode)
-            return
+            raise ServiceValidationError(f"Unknown hot water mode: {operation_mode}")
 
         await self.coordinator.async_request_refresh()

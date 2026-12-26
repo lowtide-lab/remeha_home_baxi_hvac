@@ -85,7 +85,7 @@
         },
         "switch_points": {
           "name": "Switch points",
-          "description": "List of {day (0-6, as returned by get_schedule), time (HH:MM), activity (1-5)}."
+          "description": "List of switch points, each with day (0-6, as returned by get_schedule), time (HH:MM) and activity (1-5)."
         }
       }
     },
@@ -99,7 +99,7 @@
       "fields": {
         "switch_points": {
           "name": "Switch points",
-          "description": "List of {day (0-6), time (HH:MM), comfortActive (true/false)}."
+          "description": "List of switch points, each with day (0-6), time (HH:MM) and comfortActive (true or false)."
         }
       }
     },

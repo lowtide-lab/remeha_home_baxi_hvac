@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from datetime import timedelta
 
 from aiohttp.client_exceptions import ClientError, ClientResponseError
@@ -23,6 +24,22 @@ _LOGGER = logging.getLogger(__name__)
 # `via_device_id`, the parent's device registry id; older versions only accept
 # `via_device`.
 SUPPORTS_VIA_DEVICE_ID = "via_device_id" in DeviceInfo.__annotations__
+
+# Keep showing the last data while the dashboard can't be fetched for this many
+# seconds. One slow answer from the cloud would otherwise make every entity
+# unavailable until the next poll, and actions called in that minute are skipped.
+STALE_DATA_SECONDS = 180
+
+# Zone settings change rarely, so they are fetched every 15 minutes; after a
+# failed request they are retried sooner.
+ZONE_SETTINGS_INTERVAL = timedelta(minutes=14, seconds=45)
+RETRY_INTERVAL = timedelta(minutes=2)
+
+UNKNOWN_GATEWAY = {
+    "name": "Unknown",
+    "hardwareVersion": "Unknown",
+    "softwareVersion": "Unknown",
+}
 
 
 class RemehaHomeUpdateCoordinator(DataUpdateCoordinator):
@@ -50,6 +67,12 @@ class RemehaHomeUpdateCoordinator(DataUpdateCoordinator):
         self.appliance_active_errors = {}
         self.zone_settings = {}
         self.zone_settings_last_update = {}
+        self.zone_settings_next_update = {}
+        self.technical_info_next_try = {}
+        self.failed_polls = 0
+        self.last_poll_error: str | None = None
+        self._last_success: float | None = None
+        self._gateway_warnings: set[str] = set()
 
     async def _async_update_zone_settings(self, climate_zone_id: str, now) -> dict:
         """Refresh a zone's heating curve and activity temperatures when due.
@@ -57,12 +80,11 @@ class RemehaHomeUpdateCoordinator(DataUpdateCoordinator):
         These change rarely and are not part of the dashboard, so they are
         fetched every 15 minutes and right after a change made from HA.
         """
-        last_update = self.zone_settings_last_update.get(climate_zone_id)
-        if last_update is not None and now - last_update < timedelta(
-            minutes=14, seconds=45
-        ):
+        next_update = self.zone_settings_next_update.get(climate_zone_id)
+        if next_update is not None and now < next_update:
             return self.zone_settings.get(climate_zone_id, {})
 
+        failed = False
         settings = dict(self.zone_settings.get(climate_zone_id, {}))
         for key, fetch in (
             ("heatingCurve", self.api.async_get_heating_curve),
@@ -74,6 +96,7 @@ class RemehaHomeUpdateCoordinator(DataUpdateCoordinator):
             except ClientResponseError as err:
                 if err.status == 401:
                     raise ConfigEntryAuthFailed from err
+                failed = True
                 _LOGGER.warning(
                     "Failed to request %s for climate zone %s: %s",
                     key,
@@ -81,20 +104,27 @@ class RemehaHomeUpdateCoordinator(DataUpdateCoordinator):
                     err,
                 )
             except (TimeoutError, ClientError) as err:
+                failed = True
                 _LOGGER.warning(
                     "Failed to request %s for climate zone %s: %s",
                     key,
                     climate_zone_id,
-                    err,
+                    _error_text(err),
                 )
 
         self.zone_settings[climate_zone_id] = settings
-        self.zone_settings_last_update[climate_zone_id] = now
+        if failed:
+            self.zone_settings_next_update[climate_zone_id] = now + RETRY_INTERVAL
+        else:
+            self.zone_settings_last_update[climate_zone_id] = now
+            self.zone_settings_next_update[climate_zone_id] = (
+                now + ZONE_SETTINGS_INTERVAL
+            )
         return settings
 
     def invalidate_zone_settings(self, climate_zone_id: str) -> None:
         """Force the zone settings to be fetched on the next refresh."""
-        self.zone_settings_last_update.pop(climate_zone_id, None)
+        self.zone_settings_next_update.pop(climate_zone_id, None)
 
     async def _async_update_active_errors(self, appliance_id: str) -> list | None:
         """Refresh the active errors, keeping the last known list on failure."""
@@ -144,11 +174,18 @@ class RemehaHomeUpdateCoordinator(DataUpdateCoordinator):
             result[f"{producer_type}_{instance}"] = producer
         return result
 
-    async def _async_get_technical_info(self, appliance: dict) -> dict:
-        """Return cached technical info, falling back to safe defaults."""
+    async def _async_get_technical_info(self, appliance: dict, now) -> dict:
+        """Return cached technical info, falling back to safe defaults.
+
+        Defaults are not cached: a failed request is retried, and the devices
+        are updated once it succeeds.
+        """
         appliance_id = appliance["applianceId"]
         if appliance_id in self.technical_info:
             return self.technical_info[appliance_id]
+        next_try = self.technical_info_next_try.get(appliance_id)
+        if next_try is not None and now < next_try:
+            return self._default_technical_info(appliance)
 
         try:
             async with asyncio.timeout(15):
@@ -170,16 +207,36 @@ class RemehaHomeUpdateCoordinator(DataUpdateCoordinator):
                 appliance_id,
                 err,
             )
-            self.technical_info[appliance_id] = self._default_technical_info(appliance)
         except (TimeoutError, ClientError) as err:
             _LOGGER.warning(
                 "Failed to request technical information for appliance %s: %s",
                 appliance_id,
-                err,
+                _error_text(err),
             )
-            self.technical_info[appliance_id] = self._default_technical_info(appliance)
 
+        if appliance_id not in self.technical_info:
+            self.technical_info_next_try[appliance_id] = now + RETRY_INTERVAL
+            return self._default_technical_info(appliance)
         return self.technical_info[appliance_id]
+
+    def _gateway_info(self, appliance_id: str, technical_info: dict) -> dict:
+        """Return the gateway details used for the zone devices.
+
+        This assumes that all climate zones of an appliance share one gateway.
+        """
+        gateways = technical_info.get("internetConnectedGateways") or []
+        if len(gateways) != 1 and (
+            appliance_id in self.technical_info
+            and appliance_id not in self._gateway_warnings
+        ):
+            self._gateway_warnings.add(appliance_id)
+            _LOGGER.warning(
+                "Appliance %s reports %d gateways instead of one; using %s",
+                appliance_id,
+                len(gateways),
+                "the first one" if gateways else "unknown values",
+            )
+        return gateways[0] if gateways else UNKNOWN_GATEWAY
 
     async def _async_update_consumption_data(
         self, appliance_id: str, now
@@ -280,15 +337,21 @@ class RemehaHomeUpdateCoordinator(DataUpdateCoordinator):
             async with asyncio.timeout(45):
                 data = await self.api.async_get_dashboard()
                 _LOGGER.debug("Requested dashboard information: %s", data)
-        except ClientResponseError as err:
+        except ConfigEntryAuthFailed:
+            # Newer Home Assistant versions raise an error for a rejected token
+            # refresh that is also a ClientResponseError; never treat it as a blip.
+            raise
+        except (TimeoutError, ClientError) as err:
             # Raising ConfigEntryAuthFailed will cancel future updates
             # and start a config flow with SOURCE_REAUTH (async_step_reauth)
-            if err.status == 401:
+            if isinstance(err, ClientResponseError) and err.status == 401:
                 raise ConfigEntryAuthFailed from err
+            return self._data_after_failed_poll(err)
 
-            raise UpdateFailed from err
-        except (TimeoutError, ClientError) as err:
-            raise UpdateFailed from err
+        if self.failed_polls:
+            _LOGGER.debug("Dashboard is back after %d failed polls", self.failed_polls)
+        self.failed_polls = 0
+        self._last_success = time.monotonic()
 
         # Save the current time (timezone-aware) for appliance usage data updates
         now = dt_util.now()
@@ -300,7 +363,7 @@ class RemehaHomeUpdateCoordinator(DataUpdateCoordinator):
             appliance_id = appliance["applianceId"]
             items[appliance_id] = appliance
 
-            technical_info = await self._async_get_technical_info(appliance)
+            technical_info = await self._async_get_technical_info(appliance, now)
             consumption_data = await self._async_update_consumption_data(
                 appliance_id, now
             )
@@ -316,66 +379,80 @@ class RemehaHomeUpdateCoordinator(DataUpdateCoordinator):
                 appliance_id
             )
 
-            device_info[appliance_id] = DeviceInfo(
-                identifiers={(DOMAIN, appliance_id)},
-                name=(appliance.get("houseName") or "Remeha Home").strip(),
-                manufacturer="Remeha",
-                model=technical_info.get("applianceName", "Unknown"),
-            )
+            device_info[appliance_id] = {
+                "identifiers": {(DOMAIN, appliance_id)},
+                "name": (appliance.get("houseName") or "Remeha Home").strip(),
+                "manufacturer": "Remeha",
+                "model": technical_info.get("applianceName", "Unknown"),
+            }
+            gateway_info = self._gateway_info(appliance_id, technical_info)
 
             for climate_zone in appliance.get("climateZones", []):
                 climate_zone_id = climate_zone["climateZoneId"]
-                # This assumes that all climate zones for an appliance share the same gateway
-                gateways = technical_info.get("internetConnectedGateways", [])
-
-                if len(gateways) > 1:
-                    _LOGGER.warning(
-                        "Appliance %s has more than one gateway, using technical information from the first one",
-                        appliance_id,
-                    )
-
-                if len(gateways) > 0:
-                    gateway_info = gateways[0]
-                else:
-                    _LOGGER.warning(
-                        "Appliance %s has no gateways, using unknown values",
-                        appliance_id,
-                    )
-                    gateway_info = {
-                        "name": "Unknown",
-                        "hardwareVersion": "Unknown",
-                        "softwareVersion": "Unknown",
-                    }
-
                 items[climate_zone_id] = climate_zone
                 climate_zone.update(
                     await self._async_update_zone_settings(climate_zone_id, now)
                 )
-                device_info[climate_zone_id] = DeviceInfo(
-                    identifiers={(DOMAIN, climate_zone_id)},
-                    name=(climate_zone.get("name") or "Climate Zone").strip(),
-                    manufacturer="Remeha",
-                    model=gateway_info["name"],
-                    hw_version=gateway_info["hardwareVersion"],
-                    sw_version=gateway_info["softwareVersion"],
-                )
+                device_info[climate_zone_id] = {
+                    "identifiers": {(DOMAIN, climate_zone_id)},
+                    "name": (climate_zone.get("name") or "Climate Zone").strip(),
+                    "manufacturer": "Remeha",
+                    "model": gateway_info["name"],
+                    "hw_version": gateway_info["hardwareVersion"],
+                    "sw_version": gateway_info["softwareVersion"],
+                }
                 parent_appliance[climate_zone_id] = appliance_id
 
             for hot_water_zone in appliance.get("hotWaterZones", []):
                 hot_water_zone_id = hot_water_zone["hotWaterZoneId"]
                 items[hot_water_zone_id] = hot_water_zone
-                device_info[hot_water_zone_id] = DeviceInfo(
-                    identifiers={(DOMAIN, hot_water_zone_id)},
-                    name=(hot_water_zone.get("name") or "Hot Water Zone").strip(),
-                    manufacturer="Remeha",
-                    model="Hot Water Zone",
-                )
+                device_info[hot_water_zone_id] = {
+                    "identifiers": {(DOMAIN, hot_water_zone_id)},
+                    "name": (hot_water_zone.get("name") or "Hot Water Zone").strip(),
+                    "manufacturer": "Remeha",
+                    "model": "Hot Water Zone",
+                }
                 parent_appliance[hot_water_zone_id] = appliance_id
 
         self.items = items
         self.device_info = device_info
         self.parent_appliance = parent_appliance
+        self._async_update_late_devices()
         return data
+
+    def _data_after_failed_poll(self, err: Exception) -> dict:
+        """Return the last data after a failed poll, or fail when it is too old."""
+        self.failed_polls += 1
+        self.last_poll_error = f"{type(err).__name__}: {_error_text(err)}"
+        if (
+            self.data is None
+            or self._last_success is None
+            or time.monotonic() - self._last_success >= STALE_DATA_SECONDS
+        ):
+            raise UpdateFailed(
+                f"Could not fetch the dashboard: {_error_text(err)}"
+            ) from err
+        _LOGGER.debug(
+            "Could not fetch the dashboard, keeping the last data: %s",
+            _error_text(err),
+        )
+        return self.data
+
+    def _async_update_late_devices(self) -> None:
+        """Fill in device details that were not available during setup."""
+        for appliance_id in list(self.technical_info_next_try):
+            if (
+                appliance_id not in self.technical_info
+                or appliance_id not in self.appliance_device_ids
+            ):
+                continue
+            del self.technical_info_next_try[appliance_id]
+            device_registry = dr.async_get(self.hass)
+            for item_id, fields in self.device_info.items():
+                if appliance_id in (item_id, self.parent_appliance.get(item_id)):
+                    device_registry.async_get_or_create(
+                        config_entry_id=self.config_entry.entry_id, **fields
+                    )
 
     def get_by_id(self, item_id: str):
         """Return item with the specified item id."""
@@ -398,13 +475,22 @@ class RemehaHomeUpdateCoordinator(DataUpdateCoordinator):
 
     def get_device_info(self, item_id: str) -> DeviceInfo | None:
         """Return device info for the item with the specified id."""
-        device_info = self.device_info.get(item_id)
+        # device_info holds plain dicts: Home Assistant 2027.12 can no longer
+        # unpack a DeviceInfo.
+        fields = self.device_info.get(item_id)
+        if fields is None:
+            return None
         appliance_id = self.parent_appliance.get(item_id)
-        if device_info is None or appliance_id is None:
-            return device_info
+        if appliance_id is None:
+            return DeviceInfo(**fields)
 
         if not SUPPORTS_VIA_DEVICE_ID:
-            return DeviceInfo(**device_info, via_device=(DOMAIN, appliance_id))
+            return DeviceInfo(**fields, via_device=(DOMAIN, appliance_id))
         if (device_id := self.appliance_device_ids.get(appliance_id)) is None:
-            return device_info
-        return DeviceInfo(**device_info, via_device_id=device_id)
+            return DeviceInfo(**fields)
+        return DeviceInfo(**fields, via_device_id=device_id)
+
+
+def _error_text(err: Exception) -> str:
+    """Return a readable error; a timeout has no message of its own."""
+    return str(err) or ("timed out" if isinstance(err, TimeoutError) else type(err).__name__)

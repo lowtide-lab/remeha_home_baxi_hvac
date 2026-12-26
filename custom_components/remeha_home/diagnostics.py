@@ -88,6 +88,8 @@ async def async_get_config_entry_diagnostics(
 
     result["coordinator"] = {
         "last_update_success": coordinator.last_update_success,
+        "failed_polls": coordinator.failed_polls,
+        "last_poll_error": coordinator.last_poll_error,
         "last_update_success_time": _iso(
             getattr(coordinator, "last_update_success_time", None)
         ),

@@ -15,6 +15,7 @@ from datetime import date, datetime, time, timedelta, timezone
 import logging
 from typing import Any
 
+from aiohttp import ClientError
 import voluptuous as vol
 
 from homeassistant.core import HomeAssistant, ServiceCall, callback
@@ -136,7 +137,13 @@ class RemehaHolidayManager:
 
     @staticmethod
     async def _async_fresh_appliance(data: dict, appliance_id: str) -> dict:
-        dashboard = await data["api"].async_get_dashboard()
+        try:
+            async with asyncio.timeout(45):
+                dashboard = await data["api"].async_get_dashboard()
+        except (TimeoutError, ClientError) as err:
+            raise HomeAssistantError(
+                "Could not read the current modes from Remeha Home; nothing was changed"
+            ) from err
         for appliance in dashboard.get("appliances", []):
             if appliance["applianceId"] == appliance_id:
                 return appliance
