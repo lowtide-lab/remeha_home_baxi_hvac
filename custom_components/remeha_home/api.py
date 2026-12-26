@@ -10,9 +10,9 @@ import secrets
 import urllib.parse
 from json import JSONDecodeError
 
-from aiohttp import ClientSession
+from aiohttp import ClientError, ClientResponse, ClientResponseError, ClientSession
 
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.config_entry_oauth2_flow import (
     AbstractOAuth2Implementation,
     OAuth2Session,
@@ -22,6 +22,9 @@ import homeassistant.util.dt as dt_util
 from .const import DOMAIN, API_SUBSCRIPTION_KEY
 
 _LOGGER = logging.getLogger(__name__)
+
+# Seconds to wait for a request made by a user action.
+ACTION_TIMEOUT = 30
 
 
 class RemehaHomeAPI:
@@ -53,54 +56,84 @@ class RemehaHomeAPI:
             },
         )
 
+    async def _async_action_request(
+        self, method: str, path: str, **kwargs
+    ) -> ClientResponse:
+        """Make a request for a user action, raising errors the UI can show.
+
+        The coordinator's own reads use _async_api_request instead, because it
+        handles aiohttp errors itself.
+        """
+        try:
+            async with asyncio.timeout(ACTION_TIMEOUT):
+                response = await self._async_api_request(method, path, **kwargs)
+                if response.status >= 400:
+                    _LOGGER.debug(
+                        "%s %s returned %s: %s",
+                        method,
+                        path,
+                        response.status,
+                        (await response.text())[:500],
+                    )
+                response.raise_for_status()
+        except ConfigEntryAuthFailed:
+            raise
+        except ClientResponseError as err:
+            raise HomeAssistantError(
+                f"Remeha Home refused the request (HTTP {err.status})"
+            ) from err
+        except TimeoutError as err:
+            raise HomeAssistantError(
+                "Remeha Home did not answer in time; the change may not have been applied"
+            ) from err
+        except ClientError as err:
+            raise HomeAssistantError(f"Could not reach Remeha Home: {err}") from err
+        return response
+
     async def async_set_operating_mode(self, appliance_id: str, mode: str) -> None:
         """Set the operating mode for an appliance.
 
         HVACMode.HEAT: mode should be "AutomaticCoolingHeating"
         HVACMode.COOL: mode should be "ForcedCooling"
         """
-        response = await self._async_api_request(
+        await self._async_action_request(
             "POST",
             f"/appliances/{appliance_id}/operatingmode",
             json={"operatingMode": mode},
         )
-        response.raise_for_status()
 
     async def async_set_manual(self, climate_zone_id: str, setpoint: float):
         """Set a climate zone to manual mode with a specific temperature setpoint.
 
         (This is now a preset.)
         """
-        response = await self._async_api_request(
+        await self._async_action_request(
             "POST",
             f"/climate-zones/{climate_zone_id}/modes/manual",
             json={
                 "roomTemperatureSetPoint": setpoint,
             },
         )
-        response.raise_for_status()
 
     async def async_set_schedule(self, climate_zone_id: str, heating_program_id: int):
         """Set a climate zone to schedule mode.
 
         The heating program id can be 1, 2 or 3 for Schedule1, Schedule2 or Schedule3.
         """
-        response = await self._async_api_request(
+        await self._async_action_request(
             "POST",
             f"/climate-zones/{climate_zone_id}/modes/schedule",
             json={
                 "heatingProgramId": heating_program_id,
             },
         )
-        response.raise_for_status()
 
     async def async_set_off(self, climate_zone_id: str):
         """Set a climate zone to off (anti-frost mode)."""
-        response = await self._async_api_request(
+        await self._async_action_request(
             "POST",
             f"/climate-zones/{climate_zone_id}/modes/anti-frost",
         )
-        response.raise_for_status()
 
     async def async_set_temporary_override(
         self,
@@ -119,21 +152,19 @@ class RemehaHomeAPI:
             payload["endTime"] = end_time.astimezone(dt.timezone.utc).strftime(
                 "%Y-%m-%dT%H:%M:%SZ"
             )
-        response = await self._async_api_request(
+        await self._async_action_request(
             "POST",
             f"/climate-zones/{climate_zone_id}/modes/temporary-override",
             json=payload,
         )
-        response.raise_for_status()
 
     async def async_set_fireplace_mode(self, climate_zone_id: str, active: bool) -> None:
         """Enable or disable fireplace mode for a climate zone."""
-        response = await self._async_api_request(
+        await self._async_action_request(
             "POST",
             f"/climate-zones/{climate_zone_id}/modes/fireplacemode",
             json={"fireplaceModeActive": active},
         )
-        response.raise_for_status()
 
     async def async_get_dashboard(self) -> dict:
         """Return the Remeha Home dashboard JSON."""
@@ -150,12 +181,11 @@ class RemehaHomeAPI:
 
         Start and end in the past clear the holiday.
         """
-        response = await self._async_api_request(
+        await self._async_action_request(
             "POST",
             f"/appliances/{appliance_id}/holidayschedule",
             json={"holidayModeStartTime": start, "holidayModeEndTime": end},
         )
-        response.raise_for_status()
 
     async def async_negotiate_signalr(self) -> dict:
         """Negotiate a SignalR connection for push updates.
@@ -223,60 +253,49 @@ class RemehaHomeAPI:
         Boost mode boosts the hot water to the comfort target set point for 30 minutes.
         Note: This mode can only be activated when the hot water zone is in Scheduled mode.
         """
-        try:
-            response = await self._async_api_request(
-                "POST", f"/hot-water-zones/{hot_water_zone_id}/modes/boost"
-            )
-            response.raise_for_status()
-            _LOGGER.debug("Successfully activated Boost mode for hot water zone %s", hot_water_zone_id)
-        except Exception as err:
-            _LOGGER.error("Failed to activate Boost mode for hot water zone %s: %s", hot_water_zone_id, err)
-            raise
+        await self._async_action_request(
+            "POST", f"/hot-water-zones/{hot_water_zone_id}/modes/boost"
+        )
 
     async def async_set_hot_water_schedule(self, hot_water_zone_id: str) -> None:
         """Activate Scheduled mode for a given hot water zone."""
-        response = await self._async_api_request(
+        await self._async_action_request(
             "POST", f"/hot-water-zones/{hot_water_zone_id}/modes/schedule"
         )
-        response.raise_for_status()
 
     async def async_set_hot_water_comfort(self, hot_water_zone_id: str) -> None:
         """Activate Comfort mode for a given hot water zone.
 
         This mode uses the continuous comfort endpoint.
         """
-        response = await self._async_api_request(
+        await self._async_action_request(
             "POST", f"/hot-water-zones/{hot_water_zone_id}/modes/continuous-comfort"
         )
-        response.raise_for_status()
 
     async def async_set_hot_water_eco(self, hot_water_zone_id: str) -> None:
         """Activate Eco mode for a given hot water zone.
 
         This sets the mode to anti-frost (eco) mode.
         """
-        response = await self._async_api_request(
+        await self._async_action_request(
             "POST", f"/hot-water-zones/{hot_water_zone_id}/modes/anti-frost"
         )
-        response.raise_for_status()
 
     async def async_set_hot_water_comfort_setpoint(self, hot_water_zone_id: str, temperature: float) -> None:
         """Set a new comfort setpoint temperature for a hot water zone."""
-        response = await self._async_api_request(
+        await self._async_action_request(
             "POST",
             f"/hot-water-zones/{hot_water_zone_id}/comfort-setpoint",
             json={"comfortSetpoint": temperature},
         )
-        response.raise_for_status()
 
     async def async_set_hot_water_reduced_setpoint(self, hot_water_zone_id: str, temperature: float) -> None:
         """Set a new reduced (eco) setpoint temperature for a hot water zone."""
-        response = await self._async_api_request(
+        await self._async_action_request(
             "POST",
             f"/hot-water-zones/{hot_water_zone_id}/reduced-setpoint",
             json={"reducedSetpoint": temperature},
         )
-        response.raise_for_status()
 
     async def _async_get_json(self, path: str):
         """GET a path and return the decoded JSON body."""
@@ -292,12 +311,11 @@ class RemehaHomeAPI:
         self, climate_zone_id: str, slope: float, base_setpoint: float
     ) -> None:
         """Set the heating curve of a climate zone."""
-        response = await self._async_api_request(
+        await self._async_action_request(
             "POST",
             f"/climate-zones/{climate_zone_id}/heating-curve",
             json={"slope": slope, "baseSetpoint": base_setpoint},
         )
-        response.raise_for_status()
 
     async def async_get_activities(self, climate_zone_id: str) -> list:
         """Get the heating and cooling activity (schedule preset) temperatures."""
@@ -309,7 +327,7 @@ class RemehaHomeAPI:
         Each item needs activityNumber, type ("Heating"/"Cooling"), name and
         temperature; send the full list as returned by async_get_activities.
         """
-        response = await self._async_api_request(
+        await self._async_action_request(
             "PUT",
             f"/climate-zones/{climate_zone_id}/activities",
             json=[
@@ -322,15 +340,16 @@ class RemehaHomeAPI:
                 for activity in activities
             ],
         )
-        response.raise_for_status()
 
     async def async_get_climate_time_program(
         self, climate_zone_id: str, program_type: str, program_number: int
     ) -> dict:
         """Get a climate zone time program ("heating" 1-3 or "cooling" 1)."""
-        return await self._async_get_json(
-            f"/climate-zones/{climate_zone_id}/time-programs/{program_type}/{program_number}"
+        response = await self._async_action_request(
+            "GET",
+            f"/climate-zones/{climate_zone_id}/time-programs/{program_type}/{program_number}",
         )
+        return await response.json()
 
     async def async_set_climate_time_program(
         self,
@@ -340,29 +359,28 @@ class RemehaHomeAPI:
         switch_points: list,
     ) -> None:
         """Replace the switch points of a climate zone time program."""
-        response = await self._async_api_request(
+        await self._async_action_request(
             "PUT",
             f"/climate-zones/{climate_zone_id}/time-programs/{program_type}/{program_number}",
             json={"switchPoints": switch_points},
         )
-        response.raise_for_status()
 
     async def async_get_hot_water_time_program(self, hot_water_zone_id: str) -> dict:
         """Get the hot water time program (the API only has program 1)."""
-        return await self._async_get_json(
-            f"/hot-water-zones/{hot_water_zone_id}/time-programs/1"
+        response = await self._async_action_request(
+            "GET", f"/hot-water-zones/{hot_water_zone_id}/time-programs/1"
         )
+        return await response.json()
 
     async def async_set_hot_water_time_program(
         self, hot_water_zone_id: str, switch_points: list
     ) -> None:
         """Replace the switch points of the hot water time program."""
-        response = await self._async_api_request(
+        await self._async_action_request(
             "PUT",
             f"/hot-water-zones/{hot_water_zone_id}/time-programs/1",
             json={"switchPoints": switch_points},
         )
-        response.raise_for_status()
 
     async def async_set_preheat(self, appliance_id: str, enabled_by_zone: dict[str, bool]) -> None:
         """Set pre-heat for the climate zones of an appliance.
@@ -370,7 +388,7 @@ class RemehaHomeAPI:
         The body lists every climate zone of the appliance (zone id -> enabled),
         so callers must pass the current value of each zone they do not change.
         """
-        response = await self._async_api_request(
+        await self._async_action_request(
             "POST",
             f"/appliances/{appliance_id}/preheat",
             json={
@@ -380,7 +398,6 @@ class RemehaHomeAPI:
                 ]
             },
         )
-        response.raise_for_status()
 
 
 class RemehaHomeAuthFailed(Exception):

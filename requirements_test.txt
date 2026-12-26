@@ -1,0 +1,4 @@
+# The Home Assistant version the tests run against, plus the bluetooth library it
+# pins: the test plugin patches it but does not pin it.
+pytest-homeassistant-custom-component==0.13.375
+habluetooth==7.1.2

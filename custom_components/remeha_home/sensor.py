@@ -135,6 +135,7 @@ def _producer_sensors(
             )
     return entities
 
+
 class RemehaHomeSensor(CoordinatorEntity, SensorEntity):
     """Representation of a Sensor."""
 
@@ -249,7 +250,7 @@ class RemehaHomeActiveErrorsSensor(RemehaHomeSensor):
 
 def _duration_minutes(value) -> int | None:
     """Return an API duration ("HH:MM" or "HH:MM:SS") in minutes."""
-    if isinstance(value, (int, float)):
+    if isinstance(value, int | float):
         return int(value)
     if not isinstance(value, str):
         return None

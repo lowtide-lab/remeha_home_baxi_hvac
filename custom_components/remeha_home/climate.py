@@ -9,6 +9,7 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     ClimateEntity,
     ClimateEntityFeature,
     HVACAction,
@@ -16,7 +17,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, PRECISION_HALVES, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, entity_platform
 from homeassistant.helpers.entity import DeviceInfo
@@ -62,9 +63,16 @@ ALLOWED_PRESET_MODES = ["manual", "schedule1", "schedule2", "schedule3"]
 # HVAC action mapping based on activeComfortDemand returned from the API
 REMEHA_STATUS_TO_HVAC_ACTION = {
     "ProducingHeat": HVACAction.HEATING,
+    "RequestingHeat": HVACAction.HEATING,
     "Idle": HVACAction.IDLE,
     "ProducingCold": HVACAction.COOLING,
+    "RequestingCold": HVACAction.COOLING,
 }
+
+# Home Assistant 2026.11 renamed the temperature members of climate entities to
+# native_* and stops reading the old names in 2027.11. Older versions only know
+# the old names, so the entity provides whichever this version uses.
+NATIVE_TEMPERATURE_MEMBERS = hasattr(ClimateEntity, "native_temperature_unit")
 
 
 async def async_setup_entry(
@@ -111,7 +119,10 @@ class RemehaHomeClimateEntity(CoordinatorEntity, ClimateEntity):
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.TURN_ON
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    if NATIVE_TEMPERATURE_MEMBERS:
+        _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    else:
+        _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_precision = PRECISION_HALVES
     _attr_has_entity_name = True
     _attr_name = None
@@ -177,19 +188,24 @@ class RemehaHomeClimateEntity(CoordinatorEntity, ClimateEntity):
             ),
         }
 
-    @property
-    def current_temperature(self) -> float | None:
+    def _room_temperature(self) -> float | None:
         """Return the current temperature."""
         if self._data is None:
             return None
         return self._data.get("roomTemperature")
 
-    @property
-    def target_temperature(self) -> float | None:
+    def _setpoint(self) -> float | None:
         """Return the target temperature."""
         if self._data is None or self.hvac_mode == HVACMode.OFF:
             return None
         return self._data.get("setPoint")
+
+    if NATIVE_TEMPERATURE_MEMBERS:
+        native_current_temperature = property(_room_temperature)
+        native_target_temperature = property(_setpoint)
+    else:
+        current_temperature = property(_room_temperature)
+        target_temperature = property(_setpoint)
 
     @property
     def min_temp(self) -> float | None:
@@ -250,16 +266,15 @@ class RemehaHomeClimateEntity(CoordinatorEntity, ClimateEntity):
         if self._data is None:
             return None
         active_comfort = self._data.get("activeComfortDemand")
-        if active_comfort in REMEHA_STATUS_TO_HVAC_ACTION:
-            return REMEHA_STATUS_TO_HVAC_ACTION[active_comfort]
-        # Fallback logic based on current mode
+        action = REMEHA_STATUS_TO_HVAC_ACTION.get(active_comfort)
+        # A zone that is off can still heat for frost protection; report that.
+        if action in (HVACAction.HEATING, HVACAction.COOLING):
+            return action
         if self.hvac_mode == HVACMode.OFF:
             return HVACAction.OFF
-        elif self.hvac_mode == HVACMode.HEAT:
-            return HVACAction.HEATING
-        elif self.hvac_mode == HVACMode.COOL:
-            return HVACAction.COOLING
-        return HVACAction.IDLE
+        if action is None:
+            _LOGGER.debug("Unknown comfort demand: %s", active_comfort)
+        return action
 
     @property
     def preset_mode(self) -> str | None:
@@ -288,12 +303,26 @@ class RemehaHomeClimateEntity(CoordinatorEntity, ClimateEntity):
         return ALLOWED_PRESET_MODES
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
-        """Set new target temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is not None:
-            _LOGGER.debug("Setting temperature to %f", temperature)
-            if self.hvac_mode != HVACMode.OFF:
-                await self.api.async_set_manual(self.climate_zone_id, temperature)
-                await self.coordinator.async_request_refresh()
+        """Set new target temperature, optionally together with an HVAC mode."""
+        hvac_mode: HVACMode | None = kwargs.get(ATTR_HVAC_MODE)
+        temperature = kwargs.get(ATTR_TEMPERATURE)
+
+        if hvac_mode == HVACMode.OFF:
+            raise ServiceValidationError(
+                "A temperature can't be set together with HVAC mode off"
+            )
+        if hvac_mode is not None and hvac_mode != self.hvac_mode:
+            await self.async_set_hvac_mode(hvac_mode)
+        elif hvac_mode is None and self.hvac_mode == HVACMode.OFF:
+            raise ServiceValidationError(
+                f"{self.entity_id} is off. Turn it on first, or set hvac_mode "
+                "together with the temperature."
+            )
+
+        if temperature is not None:
+            _LOGGER.debug("Setting temperature to %s", temperature)
+            await self.api.async_set_manual(self.climate_zone_id, temperature)
+            await self.coordinator.async_request_refresh()
 
     async def async_set_temporary_override(
         self, temperature: float, duration: timedelta
@@ -368,9 +397,15 @@ class RemehaHomeClimateEntity(CoordinatorEntity, ClimateEntity):
                     self.climate_zone_id, program if program in (1, 2, 3) else 1
                 )
         elif hvac_mode == HVACMode.OFF:
+            appliance_data = self.coordinator.get_by_id(self.appliance_id) or {}
+            if appliance_data.get("operatingMode") == "Off":
+                # The zone is off already, and any zone mode command makes the
+                # cloud switch the whole appliance back on.
+                _LOGGER.debug("Appliance is off, not sending a zone command")
+                return
             await self.api.async_set_off(self.climate_zone_id)
         else:
-            raise NotImplementedError(f"Unsupported HVAC mode: {hvac_mode}")
+            raise ServiceValidationError(f"Unsupported HVAC mode: {hvac_mode}")
 
         self._requested_hvac_mode = hvac_mode
         self._requested_hvac_mode_expires = (
@@ -397,8 +432,7 @@ class RemehaHomeClimateEntity(CoordinatorEntity, ClimateEntity):
         _LOGGER.debug("Setting preset mode to %s", preset_mode)
         preset_mode = preset_mode.lower()
         if preset_mode not in ALLOWED_PRESET_MODES:
-            _LOGGER.error("Preset mode %s is not allowed", preset_mode)
-            return
+            raise ServiceValidationError(f"Unknown preset mode: {preset_mode}")
 
         # Any zone mode command makes the cloud switch the whole appliance from
         # "Off" to heating/cooling, so a preset change would silently turn the
@@ -412,16 +446,18 @@ class RemehaHomeClimateEntity(CoordinatorEntity, ClimateEntity):
             )
 
         if preset_mode == "manual":
-            if self.target_temperature is None:
-                _LOGGER.error("Cannot set manual preset without a target temperature")
-                return
-            await self.api.async_set_manual(self.climate_zone_id, self.target_temperature)
+            if (setpoint := self._setpoint()) is None:
+                raise ServiceValidationError(
+                    f"{self.entity_id} has no target temperature to hold. Turn it on first."
+                )
+            await self.api.async_set_manual(self.climate_zone_id, setpoint)
         else:
             heating_program = int(preset_mode[-1])
             await self.api.async_set_schedule(self.climate_zone_id, heating_program)
 
         await self.coordinator.async_request_refresh()
 
+    @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator.
 

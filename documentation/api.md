@@ -144,8 +144,8 @@ Request:
 
 ## POST `/climate-zones/{climate_zone_id}/modes/schedule`
 Set the climate zone to schedule mode.
-The `heatingProgramId` should match the currently selected heating program, but cannot be used to change the heating program.
-For changing the heating program, see the `/climate-zones/{climate_zone_id}/time-programs/heating/{time_program_id}/activate` api.
+The `heatingProgramId` (1-3) also selects the heating program.
+If the appliance is `Off`, this switches the whole appliance back on.
 
 Request:
 ```json
@@ -155,20 +155,18 @@ Request:
 ```
 
 ## POST `/climate-zones/{climate_zone_id}/modes/temporary-override`
-Set the climate zone to temporary override mode.
+Set the climate zone to temporary override mode. `endTime` is optional and in UTC; without it the override lasts until the next switch point.
 
 Request:
 ```json
 {
-  "roomTemperatureSetPoint": 20.0
+  "roomTemperatureSetPoint": 20.0,
+  "endTime": "2026-11-27T21:00:00Z"
 }
 ```
 
 ## POST `/climate-zones/{climate_zone_id}/modes/anti-frost`
 Set the climate zone to anti-frost (off) mode.
-
-## POST `/climate-zones/{climate_zone_id}/time-programs/heating/{time_program_id}/activate`
-Activate a time program for the schedule mode.
 
 ## POST `/climate-zones/{climate_zone_id}/modes/fireplacemode`
 Enable or disable fireplace mode.
@@ -244,3 +242,87 @@ See `daily` for the response format.
 ## GET `/appliances/{appliance_id}/energyconsumption/yearly`
 Get the yearly energy consumption of the appliance.
 See `daily` for the response format.
+
+## GET and POST `/climate-zones/{climate_zone_id}/heating-curve`
+GET returns `slope`, `baseSetpoint`, `maxFlowTemperature` and the minimum, maximum and increment of the first two.
+
+POST request:
+```json
+{
+  "slope": 0.7,
+  "baseSetpoint": 20.0
+}
+```
+
+## GET and PUT `/climate-zones/{climate_zone_id}/activities`
+The temperatures the time programs use. PUT replaces the full list.
+
+```json
+[
+  {
+    "activityNumber": 1,
+    "type": "Heating",
+    "name": "Sleep",
+    "temperature": 16.0
+  }
+]
+```
+
+## GET and PUT `/climate-zones/{climate_zone_id}/time-programs/{heating|cooling}/{number}`
+Heating has programs 1-3, cooling only 1. PUT replaces all switch points.
+
+```json
+{
+  "switchPoints": [
+    {"day": 0, "time": "06:00", "activity": 2, "customValue": null}
+  ]
+}
+```
+
+## GET and PUT `/hot-water-zones/{hot_water_zone_id}/time-programs/1`
+```json
+{
+  "switchPoints": [
+    {"day": 0, "time": "06:00", "comfortActive": true}
+  ]
+}
+```
+
+## POST `/appliances/{appliance_id}/operatingmode`
+`Off`, `AutomaticHeating`, `AutomaticCoolingHeating` or `ForcedCooling`.
+
+```json
+{
+  "operatingMode": "Off"
+}
+```
+
+## POST `/appliances/{appliance_id}/preheat`
+List every climate zone of the appliance.
+
+```json
+{
+  "climateZones": [
+    {"climateZoneId": "<climate zone uuid>", "preHeatEnabled": true}
+  ]
+}
+```
+
+## POST `/appliances/{appliance_id}/holidayschedule`
+The cloud keeps whole dates. A start and end in the past clear the holiday.
+
+```json
+{
+  "holidayModeStartTime": "2026-12-20T00:00:00Z",
+  "holidayModeEndTime": "2026-12-27T22:00:00Z"
+}
+```
+
+## GET `/appliances/{appliance_id}/technicaldetails`
+Appliance name and the gateways with their hardware and software versions.
+
+## GET `/appliances/{appliance_id}/activeerrors`
+List of active fault codes, empty when there are none.
+
+## POST `/homes/signalr/negotiate`
+No request body. Returns `url` and `accessToken` for an Azure SignalR connection that sends `newMessage` when an appliance changes.

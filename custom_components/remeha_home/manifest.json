@@ -2,13 +2,13 @@
   "domain": "remeha_home",
   "name": "Remeha Home",
   "codeowners": [
-    "@petarlaf"
+    "@lowtide-lab"
   ],
   "config_flow": true,
-  "documentation": "https://github.com/petarlaf/remeha_home_baxi_hvac",
+  "documentation": "https://github.com/lowtide-lab/remeha_home_baxi_hvac",
   "integration_type": "device",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/petarlaf/remeha_home_baxi_hvac/issues",
+  "issue_tracker": "https://github.com/lowtide-lab/remeha_home_baxi_hvac/issues",
   "single_config_entry": true,
   "version": "1.0.0"
 }
